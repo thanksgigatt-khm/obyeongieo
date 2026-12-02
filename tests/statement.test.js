@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const St = require('../js/statement.js');
+const Calc = require('../js/calc.js');
 
 // 현대카드 모양: HTML 표, 날짜 'YYYY년 MM월 DD일', 할부/회차 '10/3', 닫는 태그에 공백(</td >)
 const HYUNDAI = `<html><body><table>
@@ -178,4 +179,65 @@ test('직접 적은 기록은 명세서로 바꿔 끼움: 같은 금액·3일 �
   const wr = St.plan(w, () => 'W', { cards, tx: mine, fixed, categories, rules: {}, companyCards: ['W'] });
   const r = wr.find(x => x.t.memo === '최고수학학원');
   assert.equal(r.status, 'replace'); assert.equal(r.t.replaces, 'm3'); assert.equal(r.t.fixedId, 'f9');
+});
+
+// ---- 12월 검산 뒤 고친 것 (가짜 숫자) ----
+const HYUNDAI_FEE = `<html><body><table>
+<tr><td colspan="10">2026년 12월 이용대금명세서</td></tr>
+<tr><th>이용일</th><th>이용카드</th><th>이용가맹점</th><th>이용금액</th><th>할부/회차</th><th>적립/할인율(%)</th><th>예상적립/할인</th><th>결제원금</th><th>결제후잔액</th><th>수수료(이자)</th></tr>
+<tr><td>2026년 12월 01일</td><td>본인 TEST 1</td><td>연회비</td ><td>0</td><td> </td><td>0%</td><td>0</td><td>0</td><td>0</td><td>15,000</td></tr>
+<tr><td>2026년 11월 05일</td><td>본인 TEST 1</td><td>동네마트</td ><td>10,000</td><td> </td><td>0%</td><td>0</td><td>10,000</td><td>0</td><td>0</td></tr>
+<tr><td>2026년 11월 06일</td><td>본인 TEST 1</td><td>청구할인</td ><td>0</td><td> </td><td>0%</td><td>-2,000</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>-</td><td></td><td>총 합계 2 건</td><td></td><td></td><td></td><td></td><td>10,000</td><td>0</td><td>15,000</td></tr>
+</table></body></html>`;
+
+test('원금 0이어도 수수료(이자) 칸에 금액이 있으면 실제 결제로 넣음 (연회비), 0원 할인 줄은 건너뜀', () => {
+  const p = St.parse(St.htmlRows(HYUNDAI_FEE), 'hyundaicard_20261210.xls', '2026-12-02');
+  assert.equal(p.items.length, 2);
+  assert.equal(p.skippedZero, 1);
+  const fee = p.items.find(x => x.merchant === '연회비');
+  assert.equal(fee.amount, 15000); assert.ok(fee.annualFee);
+  assert.equal(p.check.got, p.check.expected);                       // 원금 합계 비교는 그대로
+  const tot = St.billTotals(p, () => 'H1');
+  assert.equal(tot.H1, 25000);                                       // 원금 10,000 + 연회비 15,000
+  const rows = St.plan(p, () => 'H1', { cards, tx: [], fixed: [], categories, rules: {}, companyCards: ['H1'] });
+  const r = rows.find(x => x.t.memo === '연회비');
+  assert.equal(r.t.category, '수수료·연회비');
+  assert.equal(r.t.billOverride || '2026-12', '2026-12');             // 12월 청구에 들어감
+});
+
+test('신한카드 예정 명세서도 확정처럼 합계를 씀, 나중에 같은 줄은 이미 있어요', () => {
+  const pre = St.parse(St.htmlRows(SHINHAN), '2026년11월 예정 이용대금명세서(신용카드).xls', '2026-11-05');
+  assert.equal(pre.predicted, true);
+  assert.deepEqual(St.billTotals(pre, () => 'S'), { S: 18000 });
+  // 우리카드 예정은 여전히 확정하지 않음
+  assert.equal(St.billTotals(St.parse(WOORI, 'report (1).xls', '2026-10-20'), () => 'W'), null);
+  // 예정으로 넣은 줄이 있으면 확정 명세서를 올려도 겹치지 않음
+  const sc = [{ id: 'S', name: '신한카드', cycleStart: 1, payDay: 15 }];
+  const firstRows = St.plan(pre, () => 'S', { cards: sc, tx: [], fixed: [], categories, rules: {}, companyCards: ['S'] });
+  const saved = firstRows.map(r => ({ ...r.t, id: 'x' + Math.random() }));
+  const fin = St.parse(St.htmlRows(SHINHAN), '2026년11월 이용대금명세서(신용카드).xls', '2026-11-12');
+  const again = St.plan(fin, () => 'S', { cards: sc, tx: saved, fixed: [], categories, rules: {}, companyCards: ['S'] });
+  assert.ok(again.every(r => r.status === 'dup'));
+});
+
+test('관리비·도시가스는 금액 차이와 상관없이 이름으로 고정지출에 연결, 금액 바꾸자고 묻지 않음', () => {
+  const p = St.parse(WOORI, 'report.xls', '2026-11-11');
+  p.items.push({ ...p.items[0], merchant: '아파트관리비-26년10월', amount: 90000, principal: 90000, fee: 0, foreign: false });
+  p.items.push({ ...p.items[0], merchant: '삼천리도시가스자동이체', amount: 99000, principal: 99000, fee: 0, foreign: false });
+  const fixed = [
+    { id: 'g1', name: '아파트관리비', amount: 300000, method: 'W', day: 22 },         // 70% 차이
+    { id: 'g2', name: '도시가스 (삼천리)', amount: 30000, method: 'W', day: 22, variable: true }   // 3배
+  ];
+  const rows = St.plan(p, () => 'W', { cards, tx: [], fixed, categories, rules: {}, companyCards: ['W'] });
+  const a = rows.find(x => /관리비/.test(x.t.memo)), g = rows.find(x => /도시가스/.test(x.t.memo));
+  assert.equal(a.t.fixedId, 'g1'); assert.equal(a.t.fixedChange, undefined);
+  assert.equal(g.t.fixedId, 'g2'); assert.equal(g.t.fixedChange, undefined);
+  // 명세서가 있는 달은 실제 금액만 (예상 300,000은 빠짐)
+  const M = a.t.billOverride || Calc.billMonth(cards[2], a.t.date);
+  const only = [fixed[0]];
+  assert.equal(Calc.create({ settings: { cards, fixed: only }, tx: [] }).cardBill(cards[2], M).fx, 300000);   // 올리기 전: 예상분
+  const bill = Calc.create({ settings: { cards, fixed: only }, tx: [{ ...a.t, id: 't1' }] }).cardBill(cards[2], M);
+  assert.equal(bill.fx, 0);
+  assert.equal(bill.total, 90000);
 });

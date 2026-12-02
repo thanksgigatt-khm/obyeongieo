@@ -152,18 +152,21 @@
       if (/할부/.test(kind) && months < 2) months = Math.max(months, 2);
       months = Math.max(1, months); k = Math.min(Math.max(1, k), months);
       const foreign = /국외|해외/.test(kind);
-      let amount;
+      let amount, feeOnly = false;
       if (months > 1) amount = use != null ? use : principal;
       else {
         amount = principal != null ? principal : use;
-        if (principal === 0) { skippedZero++; continue; }        // 쿠폰 등 0원 결제
-        if (foreign) amount += fee;
+        if (principal === 0) {
+          // 원금은 0인데 수수료(이자) 칸에 금액이 있으면 그게 실제 결제 (예: 현대 연회비 줄)
+          if (fee > 0) { amount = fee; feeOnly = true; }
+          else { skippedZero++; continue; }                     // 쿠폰·청구할인·취소 등 0원 줄
+        } else if (foreign) amount += fee;
       }
       if (!amount || amount <= 0) continue;
       items.push({
         parts: d, merchant, card, amount: Math.round(amount), months, k,
         principal: principal == null ? null : principal, fee,
-        foreign, annualFee: !!annualFee
+        foreign, annualFee: !!annualFee || feeOnly
       });
     }
 
@@ -298,15 +301,17 @@
         // 이름으로 찾은 것도 금액이 30% 넘게 다르면 맞추지 않음 (예: 여러 회선 합친 통신비 ↔ 회선 하나)
         // '매달 달라요' 표시한 것은 60%까지 같은 것으로 봄
         const close = f => { const fa = C.fixedAmt(f, U); return fa > 0 && Math.abs(fa - t.amount) <= fa * (f.variable ? 0.6 : 0.3); };
+        // 관리비·도시가스(그리고 '매달 달라요' 항목)는 명세서 금액이 기준 → 이름만 맞으면 금액 차이와 상관없이 연결
+        const nameFirst = f => f.variable || /관리비|도시가스/.test(f.name || '');
         const f = byKw
-          || cands.find(f => close(f) && words(f.name).some(w => nm.includes(Calc.normMerchant(w))))
+          || cands.find(f => (nameFirst(f) || close(f)) && words(f.name).some(w => nm.includes(Calc.normMerchant(w))))
           || cands.find(f => Math.round(C.fixedAmt(f, U)) === t.amount && Math.abs((+f.day || 1) - +t.date.slice(8, 10)) <= 5);
         if (f) {
           usedFixed.add(f.id);
           t.isFixed = true; t.fixedId = f.id;
           if (f.category && ctx.categories.includes(f.category)) t.category = f.category;
           const fa = Math.round(C.fixedAmt(f, U));
-          if (!byKw && !f.pct && !f.perWeek && !f.variable && fa !== t.amount) t.fixedChange = { id: f.id, name: f.name, from: fa, to: t.amount };
+          if (!byKw && !f.pct && !f.perWeek && !nameFirst(f) && fa !== t.amount) t.fixedChange = { id: f.id, name: f.name, from: fa, to: t.amount };
           t.fixedName = f.name;
           // 고정지출 [기록] 버튼으로 이미 적어 둔 달이면 기본은 넣지 않고 확인받기 (두 번 세지 않게)
           const mine = status === 'new' && existing.find(e => manual(e) && String(e.fixedId) === String(f.id) && String(e.date).slice(0, 7) === U);
@@ -328,9 +333,11 @@
   }
 
   // 확정 명세서의 카드별 이번 달 청구 합계 (할부는 이번 회차 원금 + 수수료, 해외는 수수료 포함). 예정 명세서는 null.
+  // 단, 신한카드는 '예정' 명세서도 확정과 같게 씀(사용자 방침). 나중에 확정 명세서를 올리면
+  // 같은 카드·같은 달 합계를 덮어쓰고, 내역은 importKey·날짜·금액 비교로 '이미 있어요' 처리돼 겹치지 않음.
   // allIds: 그 카드사 카드 전부(한 명세서에 함께 나옴) → 이번 달 쓴 게 없는 카드는 0원으로 확정
   function billTotals(parsed, cardOfLabel, allIds) {
-    if (parsed.predicted) return null;
+    if (parsed.predicted && parsed.company !== 'shinhan') return null;
     const out = {};
     (allIds || []).forEach(id => { out[id] = 0; });
     for (const x of parsed.items) {
