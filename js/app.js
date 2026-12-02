@@ -898,7 +898,7 @@
                 if (m.category && m.category !== '기타') t.category = m.category;
                 if (m.fixedId && !t.fixedId) { t.fixedId = m.fixedId; t.isFixed = true; }
                 if (m.unneeded) t.unneeded = true;
-                report.pairs.push({ m, t: r.t });
+                if (m.source === 'manual') report.pairs.push({ m, t: r.t });   // 명세서 줄끼리 바꾼 것은 '직접 적은 기록' 맞춤에 넣지 않음
               }
               replaced.add(t.replaces); delete t.replaces;
             } else if (r.status === 'new') report.missed.push(r.t);

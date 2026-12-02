@@ -322,3 +322,46 @@ test('명세서 줄끼리는 같은 날 금액이 조금 달라도 비슷한 기
   const rows2 = St.plan(p, () => 'SS', { cards: sc, tx: [{ ...subway, source: 'import' }], fixed: [], categories, rules: {}, companyCards: ['SS'] });
   assert.equal(rows2.find(x => /버스/.test(x.t.memo)).status, 'similar');
 });
+
+// 삼성카드 '결제예정금액' 할부 엑셀 모양 (가짜 숫자): 개월수·회차·결제예정금액 원금·이자/수수료 칸
+const SAMSUNG_INST = [
+  ['■ 결제예정금액'], [],
+  ['조회구분', '건수 합계(건)', '금액 합계(원)', '입금기준일'],
+  ['할부(국내)', 1, 30400, '20261202'], [],
+  ['■ 세부이용내역'], [],
+  ['이용일자', '카드번호', '사용처/가맹점', '이용금액', '개월수', '회차', '혜택금액', '청구금액', '입금금액(취소금액)', '결제예정금액', '결제예정금액 원금', '결제예정금액 이자/수수료', '결제 후 잔여원금'],
+  ['20261120', '본인1111', '가구점', 90800, 3, 1, 0, 30400, 0, 30400, 30400, 0, 60400]
+];
+
+test('삼성카드 할부 엑셀: 개월수·회차를 읽어 원래 금액으로 넣고, 다음 달부터 남은 회차가 잡힘', () => {
+  const p = St.parse(SAMSUNG_INST, '결제예정금액_할부(국내)_20261202.xlsx', '2026-12-02');
+  assert.equal(p.company, 'samsung');
+  assert.equal(p.billMonth, '2026-12');
+  const x = p.items[0];
+  assert.equal(x.months, 3); assert.equal(x.k, 1); assert.equal(x.amount, 90800); assert.equal(x.principal, 30400);
+  assert.equal(x.firstBill, '2026-12');
+  assert.equal(p.check.expected, 30400); assert.equal(p.check.got, 30400);
+  const sc = [{ id: 'SS', name: '삼성카드', cycleStart: 1, payDay: 13 }];
+  const rows = St.plan(p, () => 'SS', { cards: sc, tx: [], fixed: [], categories, rules: {}, companyCards: ['SS'] });
+  assert.equal(rows.length, 1); assert.equal(rows[0].status, 'new'); assert.equal(rows[0].t.months, 3);
+  const C = Calc.create({ settings: { cards: sc }, tx: [{ ...rows[0].t, id: 'i1' }] });
+  assert.equal(C.cardBill(sc[0], '2026-12').total, 30400);
+  assert.equal(C.cardBill(sc[0], '2027-01').total, 30200);
+  assert.equal(C.cardBill(sc[0], '2027-02').total, 30200);
+  assert.equal(C.cardBill(sc[0], '2027-03').total, 0);
+});
+
+test('예전에 일시불로 잘못 들어간 할부 줄은 할부로 바꿔 끼움 (두 번 세지 않음), 다른 날·다른 곳 줄은 그대로', () => {
+  const p = St.parse(SAMSUNG_INST, '결제예정금액_할부(국내)_20261202.xlsx', '2026-12-02');
+  const sc = [{ id: 'SS', name: '삼성카드', cycleStart: 1, payDay: 13 }];
+  const wrong = { id: 'w1', source: 'samsung', method: 'SS', date: '2026-11-20', amount: 30400, memo: '가구점', months: 1 };
+  const other = { id: 'w2', source: 'samsung', method: 'SS', date: '2026-11-21', amount: 30400, memo: '가구점', months: 1 };
+  const rows = St.plan(p, () => 'SS', { cards: sc, tx: [wrong, other], fixed: [], categories, rules: {}, companyCards: ['SS'] });
+  assert.equal(rows[0].status, 'replace'); assert.equal(rows[0].t.replaces, 'w1');
+  // 바꿔 끼운 뒤 다시 올리면 이미 있어요
+  const after = [other, { ...rows[0].t, id: 'n1', replaces: undefined }];
+  assert.equal(St.plan(p, () => 'SS', { cards: sc, tx: after, fixed: [], categories, rules: {}, companyCards: ['SS'] })[0].status, 'dup');
+  // 직접 적은 기록(manual)은 이 규칙이 아니라 원래 규칙으로만 맞춤
+  const man = St.plan(p, () => 'SS', { cards: sc, tx: [{ ...wrong, source: 'manual' }], fixed: [], categories, rules: {}, companyCards: ['SS'] });
+  assert.notEqual(man[0].t.replaces, 'w1');
+});

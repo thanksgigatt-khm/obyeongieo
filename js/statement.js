@@ -72,7 +72,7 @@
     card: /^(이용카드|이용구분|카드번호)$/,
     merchant: /가맹점/,
     use: /^(이용금액|거래금액)/,
-    months: /^(할부기간|할부개월|이용개월|개월|할부\/회차)$/,
+    months: /^(할부기간|할부개월|이용개월|개월|개월수|할부\/회차)$/,
     round: /^(회차|청구회차)$/,
     principal: /^(원금|결제원금|결제 금액|결제금액|결제예정금액)$/,
     fee: /수수료/,
@@ -293,8 +293,13 @@
         const near = existing.find(e => !manual(e) && isNear(e));
         const nearM = !near && existing.find(e => manual(e) && isNear(e));
         const label = e => `${e.date.slice(5).replace('-', '/')} ${e.memo || ''} ${Math.round(+e.amount).toLocaleString('ko-KR')}원`;
+        // 예전에 할부를 일시불로 잘못 읽어 넣은 명세서 줄(같은 날·같은 가맹점·금액 = 이번 회차 원금) → 할부 줄로 바꿔 끼움
+        const misread = !near && !nearM && t.months > 1 && x.principal > 0 && existing.find(e => !usedManual.has(e.id) && fromStatement(e)
+          && peers.has(e.method) && (+e.months || 1) === 1 && e.date === t.date && Math.round(+e.amount) === Math.round(x.principal)
+          && Calc.normMerchant(e.memo) === Calc.normMerchant(t.memo));
         if (near) { status = 'dup'; why = `이미 있어요 (${label(near)})`; }
         else if (nearM) { status = 'replace'; t.replaces = nearM.id; usedManual.add(nearM.id); why = `직접 적은 기록과 같아요 (${label(nearM)}) → 명세서로 바꿔요`; }
+        else if (misread) { status = 'replace'; t.replaces = misread.id; usedManual.add(misread.id); why = `일시불로 들어간 줄 (${label(misread)}) → ${t.months}개월 할부로 바꿔요`; }
         else if (!extra.fee) {
           // 같은 날 같은 카드사, 금액만 조금 다름 → 할인 전 금액으로 적었을 수 있음
           const isSim = e => peers.has(e.method) && e.date === t.date && Math.abs(+e.amount - t.amount) <= Math.max(3000, t.amount * 0.1);
