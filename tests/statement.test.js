@@ -145,11 +145,11 @@ test('가계부와 맞추기: 이름이 같아도 금액이 30% 넘게 다르면
   assert.equal(rows.find(x => x.t.memo === '최고수학학원').t.isFixed, false);
 });
 
-test('아직 오지 않은 달의 청구서는 예정으로 보고 확정 합계를 만들지 않음', () => {
-  const p = St.parse(WOORI, 'report (1).xls', '2026-10-20');      // 오늘이 10월이면 11월 청구서는 아직 예정
+test('아직 오지 않은 달의 청구서는 예정으로 보고 확정 합계를 만들지 않음 (현대·삼성)', () => {
+  const p = St.parse(St.htmlRows(HYUNDAI), 'hyundaicard_20261110.xls', '2026-10-20');   // 오늘이 10월이면 11월 청구서는 아직 예정
   assert.equal(p.billMonth, '2026-11');
   assert.equal(p.predicted, true);
-  assert.equal(St.billTotals(p, () => 'W'), null);
+  assert.equal(St.billTotals(p, () => 'H1'), null);
 });
 
 test('매달 달라요 표시한 고정지출은 금액이 달라도 묻지 않고, 60%까지 같은 것으로 봄', () => {
@@ -210,8 +210,6 @@ test('신한카드 예정 명세서도 확정처럼 합계를 씀, 나중에 같
   const pre = St.parse(St.htmlRows(SHINHAN), '2026년11월 예정 이용대금명세서(신용카드).xls', '2026-11-05');
   assert.equal(pre.predicted, true);
   assert.deepEqual(St.billTotals(pre, () => 'S'), { S: 18000 });
-  // 우리카드 예정은 여전히 확정하지 않음
-  assert.equal(St.billTotals(St.parse(WOORI, 'report (1).xls', '2026-10-20'), () => 'W'), null);
   // 예정으로 넣은 줄이 있으면 확정 명세서를 올려도 겹치지 않음
   const sc = [{ id: 'S', name: '신한카드', cycleStart: 1, payDay: 15 }];
   const firstRows = St.plan(pre, () => 'S', { cards: sc, tx: [], fixed: [], categories, rules: {}, companyCards: ['S'] });
@@ -240,4 +238,21 @@ test('관리비·도시가스는 금액 차이와 상관없이 이름으로 고�
   const bill = Calc.create({ settings: { cards, fixed: only }, tx: [{ ...a.t, id: 't1' }] }).cardBill(cards[2], M);
   assert.equal(bill.fx, 0);
   assert.equal(bill.total, 90000);
+});
+
+test('우리카드 결제예상 명세서도 확정처럼 합계를 씀, 확정본이 와도 내역은 겹치지 않음', () => {
+  const rows0 = WOORI.map((r, i) => (i === 0 ? ['', '', '', ' 결제예상 상세내역'] : r));
+  const pre = St.parse(rows0, 'report.xls', '2026-11-11');
+  assert.equal(pre.predicted, true);                                   // '결제예상' 표시를 알아봄
+  const tot = St.billTotals(pre, () => 'W');
+  assert.ok(tot && tot.W > 0);
+  assert.equal(tot.W, pre.items.reduce((s, x) => s + (x.months > 1 ? (x.principal || 0) + (x.fee || 0) : x.amount), 0));
+  // 아직 오지 않은 달로 짐작돼도 확정처럼
+  assert.ok(St.billTotals(St.parse(WOORI, 'report (1).xls', '2026-10-20'), () => 'W'));
+  // 결제예상으로 넣은 줄이 있으면 확정본을 올려도 모두 '이미 있어요'
+  const first = St.plan(pre, () => 'W', { cards, tx: [], fixed: [], categories, rules: {}, companyCards: ['W'] });
+  const saved = first.map(r => ({ ...r.t, id: 'x' + Math.random() }));
+  const fin = St.parse(WOORI, 'report.xls', '2026-11-20');
+  const again = St.plan(fin, () => 'W', { cards, tx: saved, fixed: [], categories, rules: {}, companyCards: ['W'] });
+  assert.ok(again.length > 0 && again.every(r => r.status === 'dup'));
 });

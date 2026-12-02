@@ -111,7 +111,7 @@
     if (m) { billMonth = ymOfParts(+m[1], +m[2]); billFrom = 'title'; }
     if (!billMonth && (m = String(fileName || '').match(/(\d{4})\s*년\s*(\d{1,2})\s*월/))) { billMonth = ymOfParts(+m[1], +m[2]); billFrom = 'file'; }
     if (!billMonth && (m = String(fileName || '').match(/(20\d{2})(\d{2})\d{2}/))) { billMonth = ymOfParts(+m[1], +m[2]); billFrom = 'file'; }
-    let predicted = /예정/.test(top) || /예정/.test(fileName || '');
+    let predicted = /예정|결제예상/.test(top) || /예정|결제예상/.test(fileName || '');
 
     const items = [], totals = [];
     let col = null, skippedZero = 0;
@@ -333,11 +333,12 @@
   }
 
   // 확정 명세서의 카드별 이번 달 청구 합계 (할부는 이번 회차 원금 + 수수료, 해외는 수수료 포함). 예정 명세서는 null.
-  // 단, 신한카드는 '예정' 명세서도 확정과 같게 씀(사용자 방침). 나중에 확정 명세서를 올리면
+  // 단, 신한·우리카드는 '예정'('결제예상') 명세서도 확정과 같게 씀(사용자 방침). 나중에 확정 명세서를 올리면
   // 같은 카드·같은 달 합계를 덮어쓰고, 내역은 importKey·날짜·금액 비교로 '이미 있어요' 처리돼 겹치지 않음.
   // allIds: 그 카드사 카드 전부(한 명세서에 함께 나옴) → 이번 달 쓴 게 없는 카드는 0원으로 확정
+  const CONFIRM_PREDICTED = ['shinhan', 'woori'];
   function billTotals(parsed, cardOfLabel, allIds) {
-    if (parsed.predicted && parsed.company !== 'shinhan') return null;
+    if (parsed.predicted && !CONFIRM_PREDICTED.includes(parsed.company)) return null;
     const out = {};
     (allIds || []).forEach(id => { out[id] = 0; });
     for (const x of parsed.items) {
