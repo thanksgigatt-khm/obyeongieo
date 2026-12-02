@@ -256,3 +256,42 @@ test('우리카드 결제예상 명세서도 확정처럼 합계를 씀, 확정�
   const again = St.plan(fin, () => 'W', { cards, tx: saved, fixed: [], categories, rules: {}, companyCards: ['W'] });
   assert.ok(again.length > 0 && again.every(r => r.status === 'dup'));
 });
+
+// 삼성카드 '결제예정금액' 엑셀 모양 (가짜 숫자): 요약 표 + 세부이용내역, 카드번호·사용처/가맹점·결제예정금액 칸, 최신 날짜가 위
+const SAMSUNG_DUE = [
+  ['■ 결제예정금액'], [],
+  ['조회구분', '건수 합계(건)', '금액 합계(원)', '입금기준일'],
+  ['일시불(국내)', 4, 21000, '20261202'], [],
+  ['■ 세부이용내역'], [],
+  ['이용일자', '카드번호', '사용처/가맹점', '이용금액', '혜택금액', '입금금액(취소금액)', '결제예정금액'],
+  ['20261128', '본인1111', '테스트보험', 12000, 0, 0, 12000],
+  ['20261115', '본인1111', '모바일이즐_앱카드_후불_버스', 1500, 0, 0, 1500],
+  ['20261110', '본인2222', '동네빵집', 9000, 1500, 0, 7500],
+  ['20261105', '본인1111', '취소된가게', 3000, 0, 3000, 0]
+];
+
+test('삼성카드 결제예정금액 엑셀: 카드사·칸을 알아보고, 청구 월은 내려받은 날이 아니라 이용 월 다음 달, 요약 합계와 비교', () => {
+  const p = St.parse(SAMSUNG_DUE, '결제예정금액_일시불(국내)_20261130.xlsx', '2026-11-30');
+  assert.equal(p.company, 'samsung');
+  assert.equal(p.billMonth, '2026-12');                               // 파일 이름 날짜(11/30)로 11월이 되면 안 됨
+  assert.deepEqual(p.cards, ['본인1111', '본인2222']);
+  assert.equal(p.items.length, 3);                                    // 취소된 0원 줄은 건너뜀
+  assert.equal(p.skippedZero, 1);
+  assert.equal(p.items.find(x => x.merchant === '동네빵집').amount, 7500);   // 혜택 뺀 결제예정금액
+  assert.equal(p.check.expected, 21000);
+  assert.equal(p.check.got, 21000);
+  // 고정지출과 맞춤: 맞춤 단어로 여러 건이 한 고정지출에, 금액 같은 보험도 연결
+  const sc = [{ id: 'SS', name: '삼성카드', cycleStart: 1, payDay: 13 }];
+  const fixed = [
+    { id: 'b1', name: '교통비', amount: 1000, method: 'SS', day: 15, matchKeyword: '이즐|버스' },
+    { id: 'b2', name: '테스트보험', amount: 12000, method: 'SS', day: 28 }
+  ];
+  const rows = St.plan(p, () => 'SS', { cards: sc, tx: [], fixed, categories, rules: {}, companyCards: ['SS'] });
+  assert.equal(rows.find(r => /이즐/.test(r.t.memo)).t.fixedId, 'b1');
+  assert.equal(rows.find(r => r.t.memo === '테스트보험').t.fixedId, 'b2');
+  // 올린 뒤 12월 청구는 실제 금액만 (고정 예상분 빠짐)
+  const tx = rows.map((r, i) => ({ ...r.t, id: 'q' + i }));
+  const bill = Calc.create({ settings: { cards: sc, fixed }, tx }).cardBill(sc[0], '2026-12');
+  assert.equal(bill.fx, 0);
+  assert.equal(bill.total, 21000);
+});

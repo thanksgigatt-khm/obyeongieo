@@ -69,12 +69,12 @@
   // ---------- 칸 이름 ----------
   const COLS = {
     date: /^(이용일|거래일자|이용일자|매출일)$/,
-    card: /^(이용카드|이용구분)$/,
+    card: /^(이용카드|이용구분|카드번호)$/,
     merchant: /가맹점/,
     use: /^(이용금액|거래금액)/,
     months: /^(할부기간|할부개월|이용개월|개월|할부\/회차)$/,
     round: /^(회차|청구회차)$/,
-    principal: /^(원금|결제원금|결제 금액|결제금액)$/,
+    principal: /^(원금|결제원금|결제 금액|결제금액|결제예정금액)$/,
     fee: /수수료/,
     kind: /^(매출구분|거래구분)$/
   };
@@ -92,6 +92,8 @@
     if (/할부\/회차/.test(flat) && /결제원금/.test(flat)) return 'hyundai';
     if (/매출구분/.test(flat) && /이용가맹점\(은행\)명/.test(flat)) return 'woori';
     if (/총할부금액/.test(flat) || /청구요약/.test(flat)) return 'samsung';
+    // 삼성카드 '결제예정금액' 엑셀 (■ 결제예정금액 / ■ 세부이용내역, 사용처/가맹점·결제예정금액 칸)
+    if (/결제예정금액/.test(flat) && /사용처\/가맹점/.test(flat)) return 'samsung';
     const f = String(fileName || '').toLowerCase();
     if (/hyundai/.test(f)) return 'hyundai';
     if (/samsung/.test(f)) return 'samsung';
@@ -110,7 +112,15 @@
     let m = top.match(/(\d{4})\s*년\s*(\d{1,2})\s*월/);
     if (m) { billMonth = ymOfParts(+m[1], +m[2]); billFrom = 'title'; }
     if (!billMonth && (m = String(fileName || '').match(/(\d{4})\s*년\s*(\d{1,2})\s*월/))) { billMonth = ymOfParts(+m[1], +m[2]); billFrom = 'file'; }
-    if (!billMonth && (m = String(fileName || '').match(/(20\d{2})(\d{2})\d{2}/))) { billMonth = ymOfParts(+m[1], +m[2]); billFrom = 'file'; }
+    // 삼성 '결제예정금액' 파일 이름의 날짜는 내려받은 날이라 청구 월로 쓰지 않음 → 아래에서 마지막 이용 월 + 1로 짐작
+    const dlDateName = company === 'samsung' && /결제예정금액/.test(top);
+    if (!billMonth && !dlDateName && (m = String(fileName || '').match(/(20\d{2})(\d{2})\d{2}/))) { billMonth = ymOfParts(+m[1], +m[2]); billFrom = 'file'; }
+    // 위쪽 요약 표의 '금액 합계' (삼성 결제예정금액: 조회구분 | 건수 합계 | 금액 합계)
+    let summaryTotal = null;
+    for (let j = 0; j < Math.min(rows.length - 1, 12); j++) {
+      const ci = (rows[j] || []).findIndex(c => /^금액\s*합계/.test(String(c).trim()));
+      if (ci >= 0 && num((rows[j + 1] || [])[ci]) != null) { summaryTotal = num(rows[j + 1][ci]); break; }
+    }
     let predicted = /예정|결제예상/.test(top) || /예정|결제예상/.test(fileName || '');
 
     const items = [], totals = [];
@@ -187,7 +197,7 @@
     // 명세서 합계 줄(원금)과 비교용: 이번 달에 내는 원금의 합
     const parsedPrincipal = items.reduce((s, x) => s + (x.principal != null ? x.principal : x.amount), 0);
     const grand = totals.find(t => t.grand);
-    const expected = grand ? grand.principal : totals.length ? totals.reduce((s, t) => s + t.principal, 0) : null;
+    const expected = grand ? grand.principal : totals.length ? totals.reduce((s, t) => s + t.principal, 0) : summaryTotal;
     return {
       company, companyName: COMPANY[company], fileName, billMonth, billFrom, predicted,
       items, skippedZero, cards: [...new Set(items.map(x => x.card).filter(Boolean))],
