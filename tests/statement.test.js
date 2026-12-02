@@ -295,3 +295,30 @@ test('삼성카드 결제예정금액 엑셀: 카드사·칸을 알아보고, �
   assert.equal(bill.fx, 0);
   assert.equal(bill.total, 21000);
 });
+
+test('명세서끼리는 날짜가 다르면 같은 금액이어도 다른 결제 (매일 같은 버스비), 옮겨 온 기록은 3일 여유 그대로', () => {
+  const p = St.parse(SAMSUNG_DUE, '결제예정금액_일시불(국내)_20261130.xlsx', '2026-11-30');
+  const sc = [{ id: 'SS', name: '삼성카드', cycleStart: 1, payDay: 13 }];
+  const ctx = tx => ({ cards: sc, tx, fixed: [], categories, rules: {}, companyCards: ['SS'] });
+  const bus = r => r.find(x => /버스/.test(x.t.memo));
+  // 지난달 명세서에서 들어온 같은 금액 버스비(3일 전) → 새 줄로 넣음
+  const prev = [{ id: 'o1', source: 'samsung', method: 'SS', date: '2026-11-12', amount: 1500, memo: '모바일이즐_앱카드_후불_버스', months: 1 }];
+  assert.equal(bus(St.plan(p, () => 'SS', ctx(prev))).status, 'new');
+  // 같은 날짜면 명세서끼리도 이미 있어요
+  const same = [{ ...prev[0], date: '2026-11-15' }];
+  assert.equal(bus(St.plan(p, () => 'SS', ctx(same))).status, 'dup');
+  // 옮겨 온(import) 기록은 날짜가 조금 달라도 같은 것으로 봄
+  const imp = [{ ...prev[0], source: 'import' }];
+  assert.equal(bus(St.plan(p, () => 'SS', ctx(imp))).status, 'dup');
+});
+
+test('명세서 줄끼리는 같은 날 금액이 조금 달라도 비슷한 기록으로 묻지 않음', () => {
+  const p = St.parse(SAMSUNG_DUE, '결제예정금액_일시불(국내)_20261130.xlsx', '2026-11-30');
+  const sc = [{ id: 'SS', name: '삼성카드', cycleStart: 1, payDay: 13 }];
+  const subway = { id: 's1', source: 'samsung', method: 'SS', date: '2026-11-15', amount: 1700, memo: '모바일이즐_앱카드_후불_지하철', months: 1 };
+  const rows = St.plan(p, () => 'SS', { cards: sc, tx: [subway], fixed: [], categories, rules: {}, companyCards: ['SS'] });
+  assert.equal(rows.find(x => /버스/.test(x.t.memo)).status, 'new');
+  // 옮겨 온 기록이면 전처럼 '비슷한 기록'으로 확인
+  const rows2 = St.plan(p, () => 'SS', { cards: sc, tx: [{ ...subway, source: 'import' }], fixed: [], categories, rules: {}, companyCards: ['SS'] });
+  assert.equal(rows2.find(x => /버스/.test(x.t.memo)).status, 'similar');
+});

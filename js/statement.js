@@ -102,6 +102,7 @@
     return 'unknown';
   }
   const COMPANY = { hyundai: '현대카드', woori: '우리카드', samsung: '삼성카드', shinhan: '신한카드', unknown: '카드' };
+  const STATEMENT_SOURCES = ['hyundai', 'woori', 'samsung', 'shinhan'];   // 내역 source가 이것이면 명세서에서 들어온 줄
 
   // ---------- 명세서 읽기 ----------
   // today: 'YYYY-MM-DD' (연도 없는 날짜·청구 월 추정에 씀)
@@ -285,7 +286,10 @@
         const peers = new Set([method, ...(ctx.companyCards || [])].filter(Boolean));
         // 명세서가 최종: 직접 적은 기록(manual)과 같은 결제면 그 기록을 명세서 줄로 바꿔 끼운다(replace).
         // 이미 명세서·옮기기로 들어온 줄과 같으면 건너뜀(dup).
-        const isNear = e => peers.has(e.method) && Math.round(+e.amount) === t.amount && (+e.months || 1) === t.months && dayDiff(e.date, t.date) <= (t.months > 1 ? 40 : 3);
+        // 둘 다 명세서에서 온 일시불 줄이면 날짜가 정확히 같아야 같은 것 (매일 같은 금액인 버스비 등이 며칠 차이로 '이미 있어요'가 되지 않게)
+        const fromStatement = e => STATEMENT_SOURCES.includes(e.source);
+        const isNear = e => peers.has(e.method) && Math.round(+e.amount) === t.amount && (+e.months || 1) === t.months
+          && (t.months === 1 && fromStatement(e) ? e.date === t.date : dayDiff(e.date, t.date) <= (t.months > 1 ? 40 : 3));
         const near = existing.find(e => !manual(e) && isNear(e));
         const nearM = !near && existing.find(e => manual(e) && isNear(e));
         const label = e => `${e.date.slice(5).replace('-', '/')} ${e.memo || ''} ${Math.round(+e.amount).toLocaleString('ko-KR')}원`;
@@ -295,7 +299,8 @@
           // 같은 날 같은 카드사, 금액만 조금 다름 → 할인 전 금액으로 적었을 수 있음
           const isSim = e => peers.has(e.method) && e.date === t.date && Math.abs(+e.amount - t.amount) <= Math.max(3000, t.amount * 0.1);
           const simM = existing.find(e => manual(e) && isSim(e));
-          const sim = !simM && existing.find(isSim);
+          // 명세서에서 온 줄끼리는 금액이 다르면 다른 결제 (같은 날 버스 2,250 · 지하철 2,550 등)
+          const sim = !simM && existing.find(e => isSim(e) && !fromStatement(e));
           if (simM) { status = 'replace'; t.replaces = simM.id; usedManual.add(simM.id); why = `직접 적은 기록 (${label(simM)})을 명세서 금액으로 바꿔요`; }
           else if (sim) { status = 'similar'; why = `비슷한 기록이 있어요 (${label(sim)}) · 다른 거면 체크`; }
         }
