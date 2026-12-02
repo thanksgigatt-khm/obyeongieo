@@ -714,16 +714,8 @@
           ...t, id: 'imp_' + (t.id || Math.random().toString(36).slice(2)), amount: +t.amount, months: +t.months || 1,
           unneeded: !!t.unneeded, isFixed: !!t.isFixed, source: 'import', createdAt: t.createdAt || Date.now()
         }));
-        // 명세서 기간 안에 있는데 명세서와 맞지 않은 직접 기록 → 정리할지 보여 드림
-        U.files.forEach((p, fi) => {
-          const all = U.plans[fi].filter(r => r.t.method); if (!all.length) return;
-          const ms = new Set(all.map(r => r.t.method));
-          const from = all.reduce((a, r) => r.t.date < a ? r.t.date : a, '9999'), to = all.reduce((a, r) => r.t.date > a ? r.t.date : a, '');
-          D.tx.filter(x => x.source === 'manual' && !x.importKey && ms.has(x.method) && x.date >= from && x.date <= to && !replaced.has(x.id) && !report.left.includes(x)).forEach(x => report.left.push(x));
-        });
         S.importing = rows.length;
         API.writeMany('내역', rows);
-        replaced.forEach(id => API.remove('내역', id));
         parsed = null;
         closeSheet(); S.tab = 'home'; store.set('tab', 'home'); S.month = ymd(new Date()).slice(0, 7);
         D = liveData(); render(); window.scrollTo(0, 0);
@@ -947,11 +939,20 @@
           return g;
         });
         if (fixedTouched) API.write('설정', 'fixed', newFixed);
+        // 명세서 기간 안에 있는데 명세서와 맞지 않은 직접 기록 → 정리할지 보여 드림
+        U.files.forEach((p, fi) => {
+          const all = U.plans[fi].filter(r => r.t.method); if (!all.length) return;
+          const ms = new Set(all.map(r => r.t.method));
+          const from = all.reduce((a, r) => r.t.date < a ? r.t.date : a, '9999'), to = all.reduce((a, r) => r.t.date > a ? r.t.date : a, '');
+          D.tx.filter(x => x.source === 'manual' && !x.importKey && ms.has(x.method) && x.date >= from && x.date <= to && !replaced.has(x.id) && !report.left.includes(x)).forEach(x => report.left.push(x));
+        });
         S.importing = rows.length;
         API.writeMany('내역', rows);
+        // 명세서 줄로 바꿔 끼운 옛 줄(직접 적은 기록·일시불로 잘못 들어간 할부)은 지움 → 두 번 세지 않음
+        replaced.forEach(id => API.remove('내역', id));
         closeSheet(); S.tab = 'home'; store.set('tab', 'home'); S.month = ymd(new Date()).slice(0, 7);
         D = liveData(); render(); window.scrollTo(0, 0);
-        API.log(`명세서 가져오기: 파일 ${U.files.length}개, 내역 ${rows.length}줄 보냄`);
+        API.log(`명세서 가져오기: 파일 ${U.files.length}개, 내역 ${rows.length}줄 보냄, 바꿔 끼워 지운 줄 ${replaced.size}`);
         toast(`${rows.length}건을 시트에 저장하는 중이에요${matched ? ` (고정지출 ${matched}건 맞춤)` : ''}. 끝나면 알려 드릴게요`, 4000);
         if (report.pairs.length || report.left.length) openRecordReport(report);
       }
