@@ -149,6 +149,7 @@
     const cur = id ? list.find(f => f.id === id) : { name: '', amount: '', day: new Date().getDate(), method: cards()[0] ? cards()[0].id : 'cash', category: '', from: thisMonth(), active: true };
     const loanLinked = id && (s.loans || []).some(L => L.fixedId === id);
     const v = { ...cur, stop: cur.active === false, debt: !!cur.debtTotal };
+    if (cur.debtTotal && (cur.debtLeft == null || cur.debtLeft === '')) v.debtLeft = +cur.debtTotal - (+cur.debtPaid || 0);   // 예전 값에서 옮김
     formSheet(id ? '고정지출 고치기' : '고정지출 추가', [
       { k: 'name', label: '이름', type: 'text', ph: '예: 수학학원' },
       { k: 'pct', label: '내 급여의 몇 %', type: 'number', show: x => !!cur.pct, hint: '수입 설정의 ‘십일조 기준 급여’로 계산해요' },
@@ -161,10 +162,10 @@
       { k: 'matchKeyword', label: '명세서에 찍히는 이름 (여러 개면 | 로)', type: 'text', show: x => x.method !== 'cash', ph: '예: LG유플러스|LGU+', hint: '이 이름이 들어간 카드 내역은 이 고정지출로 묶어서 두 번 세지 않아요' },
       { k: 'from', label: '시작 달', type: 'month' },
       { k: 'until', label: '끝 달 (계속 내면 비워 두세요)', type: 'month' },
-      { k: 'debt', label: '빚을 나눠 갚는 중이에요', type: 'toggle', hint: '켜면 홈 ‘갚아가는 중’에 막대로 보여요' },
+      { k: 'debt', label: '빚을 나눠 갚는 중이에요', type: 'toggle', hint: '켜면 홈 ‘갚아가는 중’에 막대와 [O월분 냈어요] 버튼이 생겨요. 누른 회차만 남은 돈에서 빠져요' },
       { k: 'debtTotal', label: '갚을 돈 전체', type: 'money', show: x => x.debt },
-      { k: 'debtStart', label: '이 앱에서 세기 시작한 달', type: 'month', show: x => x.debt },
-      { k: 'debtPaid', label: '그 달 전에 이미 갚은 돈', type: 'money', show: x => x.debt },
+      { k: 'debtStart', label: '[냈어요]로 세기 시작하는 달', type: 'month', show: x => x.debt, hint: '이 달부터 [O월분 냈어요] 버튼이 나와요' },
+      { k: 'debtLeft', label: '그 달 내기 전 남은 돈', type: 'money', show: x => x.debt },
       { k: 'stop', label: '이제 안 내요 (쉬는 중)', type: 'toggle', show: () => !!id, hint: '기록은 남기고 계산에서만 빠져요' },
       { k: 'note', label: '메모', type: 'text' },
       { k: 'linked', label: '대출과 연결된 항목이라 여기서는 지울 수 없어요. 다 갚으면 설정 → 대출에서 ‘다 갚았어요’를 눌러 주세요.', type: 'note', show: () => !!loanLinked }
@@ -176,10 +177,11 @@
         const d = +x.day; if (!(d >= 1 && d <= 31)) return '날짜는 1~31 사이로 넣어 주세요';
         if (x.from && x.until && x.until < x.from) return '끝 달이 시작 달보다 빨라요';
         if (x.debt && !(+x.debtTotal > 0)) return '갚을 돈 전체를 넣어 주세요';
+        if (x.debt && +x.debtLeft > +x.debtTotal) return '남은 돈이 갚을 돈 전체보다 많아요';
         const out = { ...cur, name: x.name.trim(), day: d, method: x.method, category: x.category || cur.category, from: x.from, until: x.until, note: x.note, variable: !!x.variable, active: !x.stop };
         if (cur.pct) out.pct = +x.pct; else if (cur.perWeek) out.perWeek = +x.perWeek; else out.amount = +x.amount;
-        if (x.debt) Object.assign(out, { debtTotal: +x.debtTotal, debtStart: x.debtStart || thisMonth(), debtPaid: +x.debtPaid || 0 });
-        else { delete out.debtTotal; delete out.debtStart; delete out.debtPaid; }
+        if (x.debt) { Object.assign(out, { debtTotal: +x.debtTotal, debtStart: x.debtStart || thisMonth(), debtLeft: x.debtLeft === '' || x.debtLeft == null ? +x.debtTotal : +x.debtLeft }); delete out.debtPaid; }
+        else { delete out.debtTotal; delete out.debtStart; delete out.debtPaid; delete out.debtLeft; }
         if (!out.variable) delete out.variable;
         clean(out);
         if (id) list[list.findIndex(f => f.id === id)] = out;
@@ -361,11 +363,53 @@
   // ---------- 대출 ----------
   const KIND = [['insurance', '보험계약대출'], ['bank', '은행 대출'], ['card', '카드론'], ['etc', '기타']];
   function loanList() {
-    const { fmt } = UI, list = (st().loans || []).filter(L => L.kind !== 'car');
+    const { fmt } = UI, all = st().loans || [], list = all.filter(L => L.kind !== 'car'), carL = all.filter(L => L.kind === 'car');
     listSheet('대출', [], {
-      intro: '자동차 할부는 고정지출에서 고쳐요. 새로 대출을 받았으면 ‘대출 추가’로 넣어 주세요 — 받은 돈은 이번 달 수입에, 매달 이자는 고정지출에 같이 들어가요.',
-      groups: [{ title: '대출 목록', rows: list.map(L => ({ id: L.id, title: L.name, sub: L.interestMonthly ? `이자 매달 ${fmt(L.interestMonthly)}원` : (L.monthly ? `매달 ${fmt(L.monthly)}원` : ''), right: fmt(+L.balance || +L.principal || 0) })) }],
-      add: '대출 추가', onEdit: loanForm
+      intro: '자동차 할부는 할부사 기준 남은 원금을 여기서 넣어요. 새로 대출을 받았으면 ‘대출 추가’로 넣어 주세요 — 받은 돈은 이번 달 수입에, 매달 이자는 고정지출에 같이 들어가요.',
+      groups: [...(carL.length ? [{ title: '자동차 할부', rows: carL.map(L => ({ id: L.id, title: L.name, sub: L.monthly ? `매달 ${fmt(L.monthly)}원 · 할부사 기준 원금 넣기` : '', right: fmt(+L.balance || 0) })) }] : []), { title: '대출 목록', rows: list.map(L => ({ id: L.id, title: L.name, sub: L.interestMonthly ? `이자 매달 ${fmt(L.interestMonthly)}원` : (L.monthly ? `매달 ${fmt(L.monthly)}원` : ''), right: fmt(+L.balance || +L.principal || 0) })) }],
+      add: '대출 추가', onEdit: id => (carL.some(L => L.id === id) ? carForm(id) : loanForm(id))
+    });
+  }
+  // 자동차 할부(원리금균등) 시작값: 할부사 기준 남은 원금 · 그 원금에서 처음 낼 달 · 금리 · 남은 회차
+  // 그 뒤로는 홈 [O월분 냈어요]를 누를 때 적은 할부사 기준 원금을 씀
+  function carForm(id) {
+    const s = st(), loans = copy(s.loans || []), fixed = copy(s.fixed || []);
+    const cur = loans.find(L => L.id === id); if (!cur) return;
+    const fx = cur.fixedId ? fixed.find(f => f.id === cur.fixedId) : null;
+    const v = { ...cur, payFrom: cur.payFrom || (cur.balanceMonth ? addM(cur.balanceMonth, 1) : thisMonth()), day: cur.day || (fx && fx.day) || 15 };
+    if (cur.count == null && cur.end && v.payFrom) v.count = Math.max(0, Calc.monthDiff(v.payFrom, cur.end) + 1);
+    formSheet('자동차 할부 시작값', [
+      { k: 'note1', label: '할부사 앱에 나온 숫자를 넣어 주세요. 그다음부터는 홈 [O월분 냈어요]를 누를 때 남은 원금을 고쳐 적으면 돼요.', type: 'note' },
+      { k: 'balance', label: '할부사 기준 남은 원금', type: 'money' },
+      { k: 'payFrom', label: '이 원금에서 처음 낼 달', type: 'month', hint: '예: 12월분을 아직 안 냈으면 12월' },
+      { k: 'rate', label: '연 금리 (%)', type: 'number', ph: '예: 4.5', hint: '비워 두면 남은 회차로 짐작해요' },
+      { k: 'count', label: '남은 회차 (위 달 포함)', type: 'day', ph: '예: 47' },
+      { k: 'monthly', label: '매달 내는 돈', type: 'money' },
+      { k: 'day', label: '결제일', type: 'day', ph: '1~31' }
+    ], v, {
+      backLabel: '대출', back: loanList,
+      onSave: x => {
+        if (!(+x.balance > 0)) return '남은 원금을 넣어 주세요';
+        if (!(+x.monthly > 0)) return '매달 내는 돈을 넣어 주세요';
+        if (!/^\d{4}-\d{2}$/.test(x.payFrom || '')) return '처음 낼 달을 골라 주세요';
+        const d = +x.day; if (!(d >= 1 && d <= 31)) return '결제일은 1~31 사이로 넣어 주세요';
+        const count = +x.count > 0 ? +x.count : null, rate = num(x.rate);
+        if (!count && rate == null) return '연 금리나 남은 회차 중 하나는 넣어 주세요';
+        if (count && rate == null && +x.monthly * count <= +x.balance) return '매달 내는 돈 × 남은 회차가 남은 원금보다 적어요. 숫자를 확인해 주세요';
+        const out = clean({ ...cur, balance: +x.balance, payFrom: x.payFrom, balanceDate: today(), rate, count, monthly: +x.monthly, day: d });
+        delete out.balanceMonth;
+        if (count) out.end = addM(x.payFrom, count - 1);
+        loans[loans.findIndex(L => L.id === id)] = out;
+        API.write('설정', 'loans', loans);
+        if (fx) {   // 고정지출(정산용)도 같은 금액·날짜·끝 달로
+          const i = fixed.findIndex(f => f.id === fx.id);
+          fixed[i] = clean({ ...fx, amount: +x.monthly, day: d, until: out.end || fx.until });
+          API.write('설정', 'fixed', fixed);
+        }
+        const B = Calc.create({ settings: { ...s, loans }, tx: [] }).loanBook().find(L => L.id === id);
+        UI.refresh(); loanList();
+        UI.toast(B && B.lastMonth ? `저장했어요. 이대로면 ${B.countLeft}회 더 내고 ${B.lastMonth.slice(0, 4)}년 ${+B.lastMonth.slice(5)}월이 마지막이에요` : '저장했어요', 5000);
+      }
     });
   }
   function loanForm(id) {

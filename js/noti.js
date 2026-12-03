@@ -14,12 +14,14 @@
     evening: { on: true, time: '18:00' },
     weekend: { on: true, time: '11:30', time2: '17:30' },
     payday: { on: true, time: '09:00' },
+    repay: { on: true, time: '09:00' },
     sunday: { on: true, time: '21:00' }
   };
   const KINDS = [
     { k: 'evening', t: '퇴근 무렵', s: '평일', note: '오늘 쓸 수 있는 돈 확인' },
     { k: 'weekend', t: '주말 점심·저녁 전', s: '토·일', note: '배달 앱 열기 전에 한 번', two: true },
     { k: 'payday', t: '카드 결제일 3일 전', s: '결제일 3일 전', note: '통장 금액 확인' },
+    { k: 'repay', t: '갚는 날 아침', s: '갚아가는 중·할부 결제일', note: '낸 뒤 [냈어요] 누르기' },
     { k: 'sunday', t: '일요일 주간 점검', s: '일요일', note: '빠진 입력 · 다음 주 장보기' }
   ];
   const prefs = () => {

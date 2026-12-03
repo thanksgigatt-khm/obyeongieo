@@ -284,12 +284,14 @@ const NOTI_DEFAULT = {
   evening: { on: true, time: '18:00' },
   weekend: { on: true, time: '11:30', time2: '17:30' },
   payday: { on: true, time: '09:00' },
+  repay: { on: true, time: '09:00' },
   sunday: { on: true, time: '21:00' }
 };
 const NOTI_TEXT = {
   evening: { body: '청지기님, 퇴근길이에요. 오늘 쓸 수 있는 돈을 확인하고 저녁 메뉴를 정해 볼까요?', go: 'home' },
   weekend: { body: '배달 앱 열기 전에 가계부 먼저 한 번 볼까요? 참았으면 [참았어요]도 눌러 주세요.', go: 'held' },
   payday: { body: '{d}일에 카드 결제가 있어요. 통장에 필요한 금액을 확인해 주세요.', go: 'pay' },
+  repay: { body: '오늘 갚는 날이에요. 내고 나면 앱에서 [냈어요]를 눌러 주세요.', go: 'home' },
   sunday: { body: '청지기님, 한 주 마무리! 빠진 입력은 없는지, 다음 주 장보기 예산을 확인해 보세요.', go: 'home' }
 };
 
@@ -467,6 +469,18 @@ function payDayIn3_(now, cards) {
   return (cards || []).some(c => Math.min(+c.payDay || 15, last) === day) ? day : 0;
 }
 
+// 오늘이 갚아가는 중(고정지출 debtTotal)·할부(대출 monthly) 결제일이고, 이번 달 [냈어요]를 아직 안 눌렀으면 true
+// 알림 문구에는 이름·금액을 넣지 않아요.
+function repayToday_(now, S) {
+  const ym = Utilities.formatDate(now, TZ, 'yyyy-MM'), day = +Utilities.formatDate(now, TZ, 'd');
+  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), last = new Date(y, m, 0).getDate();
+  const pays = S.debtPays || {};
+  const due = x => Math.min(+x.day || 1, last) === day && !(pays[x.id] && pays[x.id][ym]);
+  const debts = (S.fixed || []).filter(f => f.debtTotal && f.debtStart && f.debtStart <= ym && f.active !== false);
+  const loans = (S.loans || []).filter(L => +L.monthly > 0 && L.balance != null);
+  return debts.some(due) || loans.some(due);
+}
+
 // 시간 트리거 (15분마다)
 function pushTick() {
   const props = PropertiesService.getScriptProperties();
@@ -486,6 +500,7 @@ function pushTick() {
     const d = payDayIn3_(now, S.cards);
     if (d) slot('payday', N.payday.time, { body: NOTI_TEXT.payday.body.replace('{d}', d), go: NOTI_TEXT.payday.go });
   }
+  if (N.repay.on && repayToday_(now, S)) slot('repay', N.repay.time, NOTI_TEXT.repay);
   if (!due.length) return;
   let sent = JSON.parse(props.getProperty('push_sent') || 'null');
   if (!sent || sent.day !== today) sent = { day: today, keys: [] };

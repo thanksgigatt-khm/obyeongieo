@@ -59,7 +59,7 @@
             ({ day: u.day, kind: 'card', title: base + ' 결제', sub: g.n > 1 ? `${g.n}장 합쳐서 · 이번 달 청구` : '이번 달 청구', amount: g.amount, ids: g.ids }));
         }),
         needBy: h.needBy,
-        debts: h.debts.map(d => ({ name: d.name, total: d.total, paid: d.paid, done: d.doneMonth ? ymLabel(d.doneMonth) : '' })),
+        debts: h.debts.map(d => ({ ...d, done: d.doneMonth ? ymLabel(d.doneMonth) : '' })),
         loans: h.loans,
         savings: h.savings,
         held: { count: heldM.length, kind: Object.keys(kinds).sort((a, b) => kinds[b] - kinds[a])[0] || '배달', saved: sumAmt(heldM) },
@@ -169,6 +169,15 @@
   }
 
   // 대출 한 건씩 (대출 목록 창)
+  // 갚아가는 중·할부: [O월분 냈어요] — 누른 회차만 남은 돈에서 빠짐, 낸 표시를 다시 누르면 취소 (정산 숫자와는 상관없음)
+  const mLabel = ym => `${+ym.slice(5, 7)}월분`;
+  function payBtn(d, kind) {
+    if (!LIVE || !isOwner() || !d.key) return '';
+    const M = D.today.slice(0, 7), lp = d.lastPaid, out = [];
+    if (lp) out.push(`<button class="rec done" data-act="debtpay" data-kind="${kind}" data-key="${esc(d.key)}" data-m="${lp.month}" data-undo="1" aria-label="${mLabel(lp.month)} 냈어요 표시 취소">${ICON('check', 'sm')}${mLabel(lp.month)} 냈어요${lp.date ? ` (${+lp.date.slice(5, 7)}/${+lp.date.slice(8)})` : ''}</button>`);
+    if (d.next && d.next <= M) out.push(`<button class="rec paid" data-act="debtpay" data-kind="${kind}" data-key="${esc(d.key)}" data-m="${d.next}">${mLabel(d.next)} 냈어요</button>`);
+    return out.length ? `<div class="pay-btns" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${out.join('')}</div>` : '';
+  }
   function loanRows(list) {
     return list.map(L => {
       const r = L.total ? Math.min(1, L.paid / L.total) : 0;
@@ -177,10 +186,11 @@
       if (L.monthly) bits.push(`매달 ${fmt(L.monthly)}원${L.day ? ` (${L.day}일)` : ''}`);
       if (L.interestMonthly) bits.push(`이자 매달 ${fmt(L.interestMonthly)}원`);
       if (L.rate && interestOnly) bits.push(`연 ${L.rate}%`);
-      if (L.end) bits.push(`${ymLabel(L.end)} 끝`);
+      if (L.lastMonth) bits.push(`${L.countLeft}회 남음 · ${ymLabel(L.lastMonth)} 마지막`);
+      else if (L.end) bits.push(`${ymLabel(L.end)} 끝`);
       return `<div class="bar-row"><div class="top"><b>${esc(L.name)}</b><span class="r">${interestOnly ? '빌린 돈' : '남은 원금'} <strong class="num">${fmt(L.left)}</strong></span></div>
         ${interestOnly ? '' : `<div class="bar" role="img" aria-label="${Math.round(r * 100)}% 갚음"><i class="good" style="width:${r * 100}%"></i></div>`}
-        <div class="sub">${bits.join(' · ')}</div></div>`;
+        <div class="sub">${bits.join(' · ')}</div>${payBtn(L, 'loan')}</div>`;
     }).join('');
   }
   function openLoans() {
@@ -228,7 +238,7 @@
       const r = d.paid / d.total;
       return `<div class="bar-row"><div class="top"><b>${esc(d.name)}</b><span class="r">남은 <strong class="num">${fmt(d.total - d.paid)}</strong></span></div>
         <div class="bar" role="img" aria-label="${Math.round(r * 100)}% 갚음"><i class="good" style="width:${r * 100}%"></i></div>
-        <div class="sub">${Math.round(r * 100)}% 갚았어요${d.done ? ` · ${d.done} 마무리 예정` : ''}</div></div>`;
+        <div class="sub">${Math.round(r * 100)}% 갚았어요${d.done ? ` · ${d.done} 마무리 예정` : ''}</div>${payBtn(d, 'debt')}</div>`;
     }).join('');
 
     // 대출 (자동차 할부·보험계약대출 등): 가족에게 갚는 돈(갚아가는 중)과 따로. 홈에는 한 줄, 자세한 건 대출 목록에서
@@ -1008,6 +1018,31 @@
       const M = D.today.slice(0, 7), bp = JSON.parse(JSON.stringify(API.settings().billPaid || {}));
       b.dataset.ids.split(',').forEach(id => { bp[id] = bp[id] || {}; bp[id][M] = D.today; });
       API.write('설정', 'billPaid', bp); toast('냈다고 표시했어요. 다가오는 결제에서 뺐어요');
+    }
+    else if (a === 'debtpay') {
+      // 갚아가는 중·할부 [O월분 냈어요]: 설정 debtPays[항목][달] = { date, amount, balance? } — 다시 누르면 취소
+      const key = b.dataset.key, m = b.dataset.m, all = JSON.parse(JSON.stringify(API.settings().debtPays || {}));
+      const save = msg => { API.write('설정', 'debtPays', all); toast(msg); };
+      if (b.dataset.undo) { if (all[key]) delete all[key][m]; save(`${mLabel(m)} 냈어요 표시를 취소했어요`); return; }
+      if (b.dataset.kind === 'debt') {
+        const d = (D.home.debts || []).find(x => x.key === key); if (!d) return;
+        (all[key] = all[key] || {})[m] = { date: D.today, amount: d.nextAmt };
+        save(`${mLabel(m)} 냈어요. 남은 돈에서 뺐어요`); return;
+      }
+      const L = (D.home.loans || []).find(x => x.key === key); if (!L) return;
+      openSheet(`${L.name} · ${mLabel(m)} 냈어요`, `<div class="stack">
+        <label class="field"><span>할부사 기준 남은 원금 (이번 회차 낸 뒤)</span><input class="inp" id="dpBal" inputmode="numeric" autocomplete="off" value="${fmt(L.expected)}">
+        <small class="muted" style="font-size:12px">예상값을 미리 채웠어요: 남은 원금 ${fmt(L.left)} + 이자 약 ${fmt(L.nextInterest)} − 매달 ${fmt(L.monthly)}. 할부사 앱 숫자와 다르면 고쳐 주세요.</small></label>
+        <button class="btn primary block" id="dpSave" style="min-height:52px">저장</button></div>`, el => {
+        const inp = el.querySelector('#dpBal');
+        inp.addEventListener('input', () => { const raw = inp.value.replace(/[^\d]/g, ''); inp.value = raw === '' ? '' : fmt(+raw); });
+        el.querySelector('#dpSave').addEventListener('click', () => {
+          const raw = inp.value.replace(/[^\d]/g, '');
+          if (raw === '') { toast('남은 원금을 넣어 주세요'); return; }
+          (all[key] = all[key] || {})[m] = { date: D.today, amount: L.monthly, balance: +raw };
+          closeSheet(); save(`${mLabel(m)} 냈어요. 남은 원금을 ${fmt(+raw)}원으로 바꿨어요`);
+        });
+      });
     }
     else if (a === 'fxrec') {
       const f = D.fixed.find(x => String(x.id) === b.dataset.id); if (!f) return;

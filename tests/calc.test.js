@@ -142,43 +142,45 @@ test('추가. 주 단위 고정지출 (월요일 수)', () => {
   assert.equal(c.settle('2026-12').fixedCash, 120000);
 });
 
-test('추가. 갚아가는 중 (debtTotal·debtStart)', () => {
-  const c = make({ fixed: [{ name: '가족 차용금', amount: 200000, method: 'cash', day: 25, debtTotal: 1000000, debtStart: '2026-09' }] });
-  const d = c.debts('2026-11')[0];
-  assert.equal(d.paid, 600000);             // 9·10·11월 3번
-  assert.equal(d.left, 400000);
-  assert.equal(d.doneMonth, '2027-01');     // 5번째 납부 달
-  assert.equal(c.debts('2027-03')[0].paid, 1000000);   // 총액을 넘지 않음
+test('추가. 갚아가는 중 — [냈어요]를 누른 회차만 차감 (날짜로 자동 차감 안 함)', () => {
+  // 가짜 숫자: 총 1,000,000 / 세기 시작 2030-03 / 그 달 내기 전 남은 돈 300,000 / 매달 80,000 (10일) / 고정지출 시작월은 훨씬 앞
+  const f = { id: 'd1', name: '가족 이자', amount: 80000, method: 'cash', day: 10, from: '2028-01', debtTotal: 1000000, debtLeft: 300000, debtStart: '2030-03' };
+  let c = make({ fixed: [f] });
+  let d = c.debts('2030-05')[0];                       // 몇 달이 지나도 누르지 않으면 그대로
+  assert.equal(d.left, 300000);
+  assert.equal(d.next, '2030-03');
+  assert.equal(d.nextAmt, 80000);
+  assert.equal(d.doneMonth, '2030-06');                // 3·4·5월 80,000 + 6월 60,000
+  c = make({ fixed: [f], debtPays: { d1: { '2030-03': { date: '2030-03-10', amount: 80000 }, '2030-04': { date: '2030-04-11', amount: 80000 } } } });
+  d = c.debts('2030-04')[0];
+  assert.equal(d.left, 140000);
+  assert.equal(d.paid, 860000);
+  assert.equal(d.next, '2030-05');
+  assert.deepEqual(d.lastPaid, { month: '2030-04', date: '2030-04-11', amount: 80000 });
+  // 마지막 달은 남은 만큼만
+  c = make({ fixed: [f], debtPays: { d1: { '2030-03': { amount: 80000 }, '2030-04': { amount: 80000 }, '2030-05': { amount: 80000 } } } });
+  d = c.debts('2030-06')[0];
+  assert.equal(d.left, 60000);
+  assert.equal(d.nextAmt, 60000);
+  c = make({ fixed: [f], debtPays: { d1: { '2030-03': { amount: 80000 }, '2030-04': { amount: 80000 }, '2030-05': { amount: 80000 }, '2030-06': { amount: 60000 } } } });
+  d = c.debts('2030-06')[0];
+  assert.equal(d.left, 0);
+  assert.equal(d.next, null);
+  assert.equal(d.doneMonth, '2030-06');
+  // 세기 시작한 달 전의 기록은 무시 (이미 남은 돈에 들어 있음)
+  c = make({ fixed: [f], debtPays: { d1: { '2030-02': { amount: 80000 } } } });
+  assert.equal(c.debts('2030-03')[0].left, 300000);
 });
 
-test('추가. 갚아가는 중 — 전에 이미 갚은 돈 (debtPaid)', () => {
-  const c = make({ fixed: [{ name: '엄마', amount: 125000, method: 'cash', day: 5, debtTotal: 5000000, debtPaid: 4550000, debtStart: '2026-11' }] });
-  const d = c.debts('2026-11')[0];
-  assert.equal(d.paid, 4675000);
-  assert.equal(d.left, 325000);
-  assert.equal(d.doneMonth, '2027-02');
-});
-
-test('추가. 갚아가는 중 — 이번 달은 결제일이 지나야 센다 · from과 겹치지 않음 · 마지막 달은 남은 만큼', () => {
-  // 가짜 숫자: 총 1,000,000 / 세기 시작 2030-03 / 그 전에 낸 돈 700,000 / 매달 80,000 (10일) / 고정지출 시작월은 훨씬 앞
-  const c = make({ fixed: [{ name: '가족 이자', amount: 80000, method: 'cash', day: 10, from: '2028-01', debtTotal: 1000000, debtPaid: 700000, debtStart: '2030-03' }] });
-  const left = today => c.home(today).debts[0].left;
-  assert.equal(left('2030-03-10'), 300000);   // 결제일 당일: 아직 안 셈
-  assert.equal(left('2030-03-11'), 220000);   // 결제일 지남: 3월분 셈
-  assert.equal(left('2030-04-03'), 220000);   // 4월 결제일 전: 3월분까지만
-  assert.equal(left('2030-04-11'), 140000);
-  assert.equal(left('2030-06-11'), 0);        // 마지막 달(6월)은 남은 60,000만 → 0, 음수 아님
-  assert.equal(c.home('2030-06-11').debts[0].paid, 1000000);
-  assert.equal(c.debts('2030-06')[0].doneMonth, '2030-06');
-  assert.equal(c.debts('2030-03')[0].left, 220000);   // 오늘 없이 부르면 그 달 회차까지 셈(예전과 같음)
-});
-
-test('추가. 갚아가는 중 — 오래전부터 갚는 차용금도 같은 규칙 (from이 아니라 debtStart 기준)', () => {
-  // 가짜 숫자: 총 3,000,000 / 세기 시작 2029-01 / 매달 100,000 (5일) / 고정지출 시작월(from)은 더 늦음
-  const c = make({ fixed: [{ name: '가족 차용금', amount: 100000, method: 'cash', day: 5, from: '2030-02', debtTotal: 3000000, debtStart: '2029-01' }] });
-  assert.equal(c.home('2030-03-03').debts[0].paid, 1400000);   // 2029-01 ~ 2030-02 = 14회
-  assert.equal(c.home('2030-03-06').debts[0].paid, 1500000);
-  assert.equal(c.debts('2030-03')[0].doneMonth, '2031-06');    // 30번째 달
+test('추가. 갚아가는 중 — 정산은 [냈어요]와 상관없이 고정지출로 계속 잡음', () => {
+  const f = { id: 'd1', name: '가족 차용금', amount: 100000, method: 'cash', day: 5, debtTotal: 3000000, debtLeft: 1000000, debtStart: '2030-03' };
+  const a = make({ fixed: [f] }), b = make({ fixed: [f], debtPays: { d1: { '2030-03': { amount: 100000 } } } });
+  assert.equal(a.settle('2030-03').fixedCash, 100000);
+  assert.equal(b.settle('2030-03').fixedCash, 100000);
+  assert.equal(b.settle('2030-04').fixedCash, 100000);
+  // 예전 값(debtPaid)만 있으면 남은 돈 = 전체 − 이미 갚은 돈
+  const old = make({ fixed: [{ ...f, debtLeft: undefined, debtPaid: 2500000 }] });
+  assert.equal(old.debts('2030-03')[0].left, 500000);
 });
 
 test('추가. 일회성 수입·대출', () => {
@@ -250,19 +252,39 @@ test('추가. 매달 달라요(variable) 고정지출은 최근 실제 금액 3�
   assert.equal(c.fixedAmt({ ...f, recent: [] }, '2026-12'), 341610);    // 기록이 없으면 등록 금액
 });
 
-test('추가. 대출 칸: 원리금·잔액·남은 횟수로 이자율 짐작, 달마다 남은 원금 (납부일 전후)', () => {
-  // 가짜 숫자: 남은 원금 1,000,000, 매달 90,000, 12번 남음
+test('추가. 대출 칸(원리금균등): [냈어요] 때 적은 할부사 기준 원금을 쓰고, 안 누르면 그대로', () => {
+  // 가짜 숫자: 남은 원금 1,000,000 (2030-03분 내기 전), 매달 90,000, 15일, 12회 남음
   const r = Calc.solveRate(1000000, 90000, 12);
   assert.ok(Math.abs(1000000 * r / (1 - Math.pow(1 + r, -12)) - 90000) < 1);
-  const L = { id: 'car', name: '자동차 할부', balance: 1000000, balanceMonth: '2026-11', monthly: 90000, day: 15, end: '2027-11', total: 1500000, fixedId: 'c01' };
-  const c = make({ loans: [L] });
-  const after = c.loanBook('2026-11-20')[0];
-  assert.equal(after.left, 1000000);
-  const before = c.loanBook('2026-11-10')[0];             // 11월 15일 납부 전 → 그만큼 더 남음
-  assert.ok(before.left > 1000000 && before.left < 1090000);
-  const dec = c.loanBook('2026-12-20')[0];
-  assert.ok(dec.left < 1000000 && dec.left > 910000);       // 원금은 매달 원리금보다 조금 덜 줄어듦
-  assert.equal(c.loanFlow('2026-12').out, 0);               // 고정지출로 내는 대출은 정산에 두 번 안 들어감
+  const L = { id: 'car', kind: 'car', name: '자동차 할부', balance: 1000000, payFrom: '2030-03', count: 12, monthly: 90000, day: 15, total: 1500000, fixedId: 'c01' };
+  let c = make({ loans: [L] });
+  let b = c.loanBook()[0];
+  assert.equal(b.left, 1000000);                           // 날짜가 지나도 누르기 전엔 그대로
+  assert.equal(b.next, '2030-03');
+  assert.equal(b.countLeft, 12);
+  assert.equal(b.lastMonth, '2031-02');                     // 12번째 회차 달
+  // 예상값 = 원금 + 이자 − 매달 낸 돈 (원금 부분만 줄어듦)
+  assert.equal(b.nextInterest, Math.round(1000000 * r));
+  assert.equal(b.expected, Math.round(1000000 * (1 + r) - 90000));
+  assert.ok(b.expected > 910000);
+  // 할부사 기준 값을 적으면 그 값을 씀
+  c = make({ loans: [L], debtPays: { car: { '2030-03': { date: '2030-03-15', amount: 90000, balance: 916000 } } } });
+  b = c.loanBook()[0];
+  assert.equal(b.left, 916000);
+  assert.equal(b.next, '2030-04');
+  assert.equal(b.paid, 1500000 - 916000);
+  // 연 금리를 넣으면 그 금리로
+  c = make({ loans: [{ ...L, rate: 6 }] });
+  assert.equal(c.loanBook()[0].nextInterest, 5000);         // 1,000,000 × 6% ÷ 12
+  // 마지막 회차는 남은 원금+이자만 → 0, 음수 아님
+  c = make({ loans: [{ ...L, rate: 6, balance: 50000 }] });
+  b = c.loanBook()[0];
+  assert.equal(b.expected, 0);
+  assert.equal(b.countLeft, 1);
+  assert.equal(b.lastMonth, '2030-03');
+  assert.equal(c.loanFlow('2030-04').out, 0);              // 고정지출로 내는 대출은 정산에 두 번 안 들어감
+  // 예전 값(balanceMonth = 그 달 납부 뒤)은 다음 달부터
+  assert.equal(make({ loans: [{ ...L, payFrom: undefined, count: undefined, balanceMonth: '2030-02', end: '2031-02' }] }).loanBook()[0].countLeft, 12);   // 3월~다음 해 2월
 });
 
 test('추가. 모으는 중: 기준일 금액·회차에 그 뒤 입금 기록을 더함', () => {

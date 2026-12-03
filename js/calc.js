@@ -239,19 +239,37 @@
     }
 
     // ---------- 갚아가는 중 (4-3 debtTotal, 4-6 loans) ----------
-    // 규칙: (1) 회차는 debtStart(이 앱에서 세기 시작한 달)부터만 센다 — 고정지출 시작월(from)은 쓰지 않는다
-    //       (2) today가 M 안이면 이번 달 회차는 결제일(day)이 지난 뒤에만 낸 것으로 센다
-    //       (3) 마지막 달은 남은 만큼만 (총액을 넘지 않음)
-    function debts(M, today) {
+    // 규칙: 날짜로 자동 차감하지 않는다. [O월분 냈어요]를 누른 회차(settings.debtPays)만 차감한다.
+    //   debtPays = { 항목 id: { 'YYYY-MM': { date, amount, balance? } } }
+    //   이자 없는 빚(고정지출 debtTotal): debtStart(세기 시작하는 달)에 debtLeft(그 달 내기 전 남은 돈)에서 시작,
+    //     누른 달마다 그 달 금액을 빼고, 마지막 달은 남은 만큼만. (예전 값 debtPaid만 있으면 debtLeft = debtTotal − debtPaid)
+    //   정산(이번 달·다음 달 나갈 돈)은 [냈어요]와 상관없이 고정지출로 계속 잡는다 — 여기 값은 정산에 안 쓰인다.
+    const paysOf = id => (st.debtPays && st.debtPays[id]) || {};
+    function nextUnpaid(start, marks) { let U = start; while (marks[U]) U = addYM(U, 1); return U; }
+    function lastPaidOf(marks, start) {
+      const ms = Object.keys(marks).filter(m => m >= start).sort();
+      return ms.length ? { month: ms[ms.length - 1], ...marks[ms[ms.length - 1]] } : null;
+    }
+    function debtLeftOf(f) {
+      const total = +f.debtTotal;
+      const start = f.debtLeft != null && f.debtLeft !== '' ? +f.debtLeft : total - (+f.debtPaid || 0);
+      const marks = paysOf(f.id);
+      const paidN = sumBy(Object.keys(marks).filter(m => m >= f.debtStart), m => +marks[m].amount || 0);
+      return { start, marks, left: Math.max(0, start - paidN) };
+    }
+    function debts(M) {
       const out = [];
       for (const f of st.fixed || []) {
         if (!f.debtTotal || !f.debtStart || f.active === false) continue;
         const total = +f.debtTotal, amt = fixedAmt(f, M) || 1;
-        let n = Math.max(0, monthDiff(f.debtStart, M) + 1);
-        if (n > 0 && today && ymOf(today) === M && +today.slice(8, 10) <= Math.min(+f.day || 1, daysIn(M))) n--;
-        const before = +f.debtPaid || 0;                       // debtStart 전에 이미 갚은 돈
-        const paid = Math.min(total, before + amt * n);
-        out.push({ name: f.name, total, paid, left: total - paid, doneMonth: addYM(f.debtStart, Math.ceil(Math.max(0, total - before) / amt) - 1) });
+        const { marks, left } = debtLeftOf(f);
+        const next = nextUnpaid(f.debtStart, marks);
+        const lastPaid = lastPaidOf(marks, f.debtStart);
+        out.push({
+          key: f.id, kind: 'debt', name: f.name, total, paid: total - left, left, day: +f.day || null,
+          next: left > 0 ? next : null, nextAmt: left > 0 ? Math.min(fixedAmt(f, next) || amt, left) : 0, lastPaid,
+          doneMonth: left > 0 ? addYM(next, Math.ceil(left / amt) - 1) : (lastPaid ? lastPaid.month : null)
+        });
       }
       for (const L of loans()) {
         if (!L.startMonth || M < L.startMonth || L.fixedId || L.balance != null) continue;   // 대출 칸(loanBook)에서 따로 보여 줌
@@ -264,25 +282,52 @@
     }
 
     // ---------- 대출 칸 (자동차 할부·보험계약대출 등) ----------
-    // L = { id, name, kind, balance(기준 달 납부 뒤 남은 원금), balanceMonth, monthly(매달 원리금), day, end(YYYY-MM),
-    //       total(처음 원금), rate(연%, 없으면 원리금·잔액·남은 횟수로 짐작), interestMonthly(이자만 내는 대출) }
-    function loanBook(today) {
-      const M = ymOf(today), d = +today.slice(8, 10);
+    // L = { id, name, kind, balance, monthly(매달 원리금), day, end(YYYY-MM), total(처음 원금),
+    //       rate(연%, 없으면 원리금·잔액·남은 회차로 짐작), count(payFrom 기준 남은 회차), interestMonthly(이자만 내는 대출) }
+    // 원리금균등 할부(monthly 있음): balance = payFrom 달을 내기 전, 할부사 기준 남은 원금.
+    //   [O월분 냈어요]를 누를 때 할부사 기준 남은 원금을 적으면(예상값 미리 채움) 그 값을 남은 원금으로 쓴다.
+    //   예상값 = 남은 원금 + 이자(남은 원금 × 월 이율) − 매달 낸 돈 → 원금 부분만 줄어듦. 마지막 회차는 남은 원금+이자만.
+    //   (예전 값: payFrom 없으면 balanceMonth '납부 뒤' 잔액 → 다음 달부터)
+    const loanPayFrom = L => L.payFrom || (L.balanceMonth ? addYM(L.balanceMonth, 1) : null);
+    function loanRate(L) {
+      if (L.rate != null && L.rate !== '') return +L.rate / 1200;
+      const from = loanPayFrom(L);
+      const n = +L.count > 0 ? +L.count : (from && L.end ? monthDiff(from, L.end) + 1 : 0);
+      return n > 0 ? solveRate(+L.balance, +L.monthly, n) : 0;
+    }
+    // 남은 원금을 0이 될 때까지 굴려 남은 회차·마지막 회차 달을 구함
+    function amortize(left, r, pmt, fromYM) {
+      let n = 0, U = fromYM;
+      while (left > 0.5 && pmt > 0 && n < 1200) { left = Math.max(0, left * (1 + r) - pmt); n++; if (left > 0.5) U = addYM(U, 1); }
+      return { n, last: n ? U : null };
+    }
+    const nextBalance = (left, r, pmt) => Math.round(Math.max(0, left * (1 + r) - pmt));
+    function loanBook() {
       return loans().filter(L => L.balance != null).map(L => {
-        const paidThisMonth = d >= (+L.day || 1);
-        const k = monthDiff(L.balanceMonth, M) - (paidThisMonth ? 0 : 1);   // 기준 달 뒤로 낸 횟수 (-1이면 기준 달 납부 전)
-        let left = +L.balance, r = null;
-        if (+L.monthly > 0 && L.end) {
-          r = L.rate != null ? +L.rate / 1200 : solveRate(+L.balance, +L.monthly, Math.max(1, monthDiff(L.balanceMonth, L.end)));
-          for (let i = 0; i < k && left > 0; i++) left = Math.max(0, left * (1 + r) - +L.monthly);
-          for (let i = k; i < 0; i++) left = (left + +L.monthly) / (1 + r);   // 아직 이번 달 납부 전이면 그만큼 되돌림
+        const base = {
+          id: L.id, name: L.name, kind: L.kind || '', monthly: +L.monthly || 0, interestMonthly: +L.interestMonthly || 0,
+          day: +L.day || null, end: L.end || null
+        };
+        const from = loanPayFrom(L);
+        if (!(+L.monthly > 0) || !from) {
+          const left = +L.balance, total = +L.total || left;
+          return { ...base, left, total, paid: Math.max(0, total - left), rate: L.rate != null && L.rate !== '' ? +L.rate : null };
         }
+        const r = loanRate(L), pmt = +L.monthly, marks = paysOf(L.id);
+        let left = +L.balance;
+        Object.keys(marks).filter(m => m >= from).sort().forEach(m => {
+          left = marks[m].balance != null && marks[m].balance !== '' ? +marks[m].balance : nextBalance(left, r, pmt);
+        });
         left = Math.round(left);
+        const next = left > 0 ? nextUnpaid(from, marks) : null;
+        const a = left > 0 ? amortize(left, r, pmt, next) : { n: 0, last: null };
         const total = +L.total || +L.balance;
         return {
-          id: L.id, name: L.name, kind: L.kind || '', left, total, paid: Math.max(0, total - left),
-          monthly: +L.monthly || 0, interestMonthly: +L.interestMonthly || 0,
-          day: +L.day || null, end: L.end || null, rate: r != null ? Math.round(r * 1200 * 100) / 100 : (L.rate != null ? +L.rate : null)
+          ...base, left, total, paid: Math.max(0, total - left), rate: Math.round(r * 1200 * 100) / 100,
+          key: L.id, next, lastPaid: lastPaidOf(marks, from),
+          expected: left > 0 ? nextBalance(left, r, pmt) : 0,             // 다음 회차를 내면 남을 원금 (예상)
+          nextInterest: left > 0 ? Math.round(left * r) : 0,
+          countLeft: a.n, lastMonth: a.last
         };
       });
     }
@@ -344,7 +389,7 @@
       const settleThis = cur.balance - planCash, settleNext = next.balance - planCard;
       const daysLeft = daysIn(M) - +today.slice(8, 10) + 1;
       const perDay = daysLeft > 0 ? Math.floor(settleNext / daysLeft / 100) * 100 : 0;
-      return { M, N, cur, next, plans, planCash, planCard, settleThis, settleNext, monthLeft: settleNext, daysLeft, perDay, debts: debts(M, today), loans: loanBook(today), savings: savingsBook(), ...upcoming(today) };
+      return { M, N, cur, next, plans, planCash, planCard, settleThis, settleNext, monthLeft: settleNext, daysLeft, perDay, debts: debts(M), loans: loanBook(), savings: savingsBook(), ...upcoming(today) };
     }
 
     // ---------- 분석 (4-8) ----------
