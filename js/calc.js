@@ -239,12 +239,16 @@
     }
 
     // ---------- 갚아가는 중 (4-3 debtTotal, 4-6 loans) ----------
-    function debts(M) {
+    // 규칙: (1) 회차는 debtStart(이 앱에서 세기 시작한 달)부터만 센다 — 고정지출 시작월(from)은 쓰지 않는다
+    //       (2) today가 M 안이면 이번 달 회차는 결제일(day)이 지난 뒤에만 낸 것으로 센다
+    //       (3) 마지막 달은 남은 만큼만 (총액을 넘지 않음)
+    function debts(M, today) {
       const out = [];
       for (const f of st.fixed || []) {
         if (!f.debtTotal || !f.debtStart || f.active === false) continue;
         const total = +f.debtTotal, amt = fixedAmt(f, M) || 1;
-        const n = Math.max(0, monthDiff(f.debtStart, M) + 1);
+        let n = Math.max(0, monthDiff(f.debtStart, M) + 1);
+        if (n > 0 && today && ymOf(today) === M && +today.slice(8, 10) <= Math.min(+f.day || 1, daysIn(M))) n--;
         const before = +f.debtPaid || 0;                       // debtStart 전에 이미 갚은 돈
         const paid = Math.min(total, before + amt * n);
         out.push({ name: f.name, total, paid, left: total - paid, doneMonth: addYM(f.debtStart, Math.ceil(Math.max(0, total - before) / amt) - 1) });
@@ -340,7 +344,7 @@
       const settleThis = cur.balance - planCash, settleNext = next.balance - planCard;
       const daysLeft = daysIn(M) - +today.slice(8, 10) + 1;
       const perDay = daysLeft > 0 ? Math.floor(settleNext / daysLeft / 100) * 100 : 0;
-      return { M, N, cur, next, plans, planCash, planCard, settleThis, settleNext, monthLeft: settleNext, daysLeft, perDay, debts: debts(M), loans: loanBook(today), savings: savingsBook(), ...upcoming(today) };
+      return { M, N, cur, next, plans, planCash, planCard, settleThis, settleNext, monthLeft: settleNext, daysLeft, perDay, debts: debts(M, today), loans: loanBook(today), savings: savingsBook(), ...upcoming(today) };
     }
 
     // ---------- 분석 (4-8) ----------

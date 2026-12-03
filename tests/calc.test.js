@@ -159,6 +159,28 @@ test('추가. 갚아가는 중 — 전에 이미 갚은 돈 (debtPaid)', () => {
   assert.equal(d.doneMonth, '2027-02');
 });
 
+test('추가. 갚아가는 중 — 이번 달은 결제일이 지나야 센다 · from과 겹치지 않음 · 마지막 달은 남은 만큼', () => {
+  // 가짜 숫자: 총 1,000,000 / 세기 시작 2030-03 / 그 전에 낸 돈 700,000 / 매달 80,000 (10일) / 고정지출 시작월은 훨씬 앞
+  const c = make({ fixed: [{ name: '가족 이자', amount: 80000, method: 'cash', day: 10, from: '2028-01', debtTotal: 1000000, debtPaid: 700000, debtStart: '2030-03' }] });
+  const left = today => c.home(today).debts[0].left;
+  assert.equal(left('2030-03-10'), 300000);   // 결제일 당일: 아직 안 셈
+  assert.equal(left('2030-03-11'), 220000);   // 결제일 지남: 3월분 셈
+  assert.equal(left('2030-04-03'), 220000);   // 4월 결제일 전: 3월분까지만
+  assert.equal(left('2030-04-11'), 140000);
+  assert.equal(left('2030-06-11'), 0);        // 마지막 달(6월)은 남은 60,000만 → 0, 음수 아님
+  assert.equal(c.home('2030-06-11').debts[0].paid, 1000000);
+  assert.equal(c.debts('2030-06')[0].doneMonth, '2030-06');
+  assert.equal(c.debts('2030-03')[0].left, 220000);   // 오늘 없이 부르면 그 달 회차까지 셈(예전과 같음)
+});
+
+test('추가. 갚아가는 중 — 오래전부터 갚는 차용금도 같은 규칙 (from이 아니라 debtStart 기준)', () => {
+  // 가짜 숫자: 총 3,000,000 / 세기 시작 2029-01 / 매달 100,000 (5일) / 고정지출 시작월(from)은 더 늦음
+  const c = make({ fixed: [{ name: '가족 차용금', amount: 100000, method: 'cash', day: 5, from: '2030-02', debtTotal: 3000000, debtStart: '2029-01' }] });
+  assert.equal(c.home('2030-03-03').debts[0].paid, 1400000);   // 2029-01 ~ 2030-02 = 14회
+  assert.equal(c.home('2030-03-06').debts[0].paid, 1500000);
+  assert.equal(c.debts('2030-03')[0].doneMonth, '2031-06');    // 30번째 달
+});
+
 test('추가. 일회성 수입·대출', () => {
   const c = make({
     income: 3000000,

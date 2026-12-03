@@ -178,7 +178,7 @@
         if (x.debt && !(+x.debtTotal > 0)) return '갚을 돈 전체를 넣어 주세요';
         const out = { ...cur, name: x.name.trim(), day: d, method: x.method, category: x.category || cur.category, from: x.from, until: x.until, note: x.note, variable: !!x.variable, active: !x.stop };
         if (cur.pct) out.pct = +x.pct; else if (cur.perWeek) out.perWeek = +x.perWeek; else out.amount = +x.amount;
-        if (x.debt) Object.assign(out, { debtTotal: +x.debtTotal, debtStart: x.debtStart || x.from || thisMonth(), debtPaid: +x.debtPaid || 0 });
+        if (x.debt) Object.assign(out, { debtTotal: +x.debtTotal, debtStart: x.debtStart || thisMonth(), debtPaid: +x.debtPaid || 0 });
         else { delete out.debtTotal; delete out.debtStart; delete out.debtPaid; }
         if (!out.variable) delete out.variable;
         clean(out);
